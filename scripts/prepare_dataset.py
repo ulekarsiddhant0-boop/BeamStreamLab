@@ -17,8 +17,10 @@ def main():
     args.output.parent.mkdir(parents=True, exist_ok=True)
     parquet = args.output.parent / f"yellow_tripdata_{args.month}.parquet"
     if not parquet.exists():
+        temporary = parquet.with_suffix(".parquet.part")
         urllib.request.urlretrieve(
-            f"https://d37ci6vzurychx.cloudfront.net/trip-data/{parquet.name}", parquet)
+            f"https://d37ci6vzurychx.cloudfront.net/trip-data/{parquet.name}", temporary)
+        temporary.replace(parquet)
     fields = ["tpep_pickup_datetime", "tpep_dropoff_datetime", "PULocationID", "total_amount"]
     count = 0
     from datetime import timezone

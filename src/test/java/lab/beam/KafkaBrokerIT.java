@@ -20,7 +20,7 @@ import org.junit.Assert;
 import org.junit.Test;
 
 public class KafkaBrokerIT {
-    @Test public void roundTrip() throws Exception {
+    @Test(timeout = 180000) public void roundTrip() throws Exception {
         String topic = "beam-test-" + UUID.randomUUID();
         Properties config = new Properties();
         config.put("bootstrap.servers", System.getProperty("broker", "localhost:29092"));
@@ -57,6 +57,52 @@ public class KafkaBrokerIT {
                 pipeline.run().waitUntilFinish();
             } finally {
                 admin.deleteTopics(List.of(topic)).all().get();
+            }
+        }
+    }
+
+    @Test(timeout = 180000) public void finiteStatefulReplayProducesMetricsAndDeadLetter() throws Exception {
+        String topic = "beam-stateful-" + UUID.randomUUID();
+        String broker = System.getProperty("broker", "localhost:29092");
+        Properties config = new Properties();
+        config.put("bootstrap.servers", broker);
+        config.put("group.id", topic);
+        config.put("auto.offset.reset", "earliest");
+        List<String> topics = List.of(topic, topic + "-metrics", topic + "-dead", topic + "-anomalies");
+        long time = System.currentTimeMillis() / 60000 * 60000;
+        String a = new Trip("a", time, time + 1000, 10, 1000).encode();
+        String b = new Trip("b", time + 1, time + 2001, 10, 5000).encode();
+        try (AdminClient admin = AdminClient.create(config)) {
+            admin.createTopics(topics.stream().map(name -> new NewTopic(name, 1, (short) 1))
+                    .toList()).all().get();
+            try (KafkaProducer<String, String> producer = new KafkaProducer<>(config,
+                    new StringSerializer(), new StringSerializer());
+                 KafkaConsumer<String, String> consumer = new KafkaConsumer<>(config,
+                    new StringDeserializer(), new StringDeserializer())) {
+                for (String value : List.of(a, a, b, "bad")) {
+                    producer.send(new ProducerRecord<>(topic, null, time, null, value)).get();
+                }
+                Main.main(new String[]{"--mode=stateful", "--broker=" + broker,
+                        "--topic=" + topic, "--maxRecords=4", "--fromBeginning=true",
+                        "--windowSeconds=60", "--earlyCount=100"});
+                consumer.subscribe(topics.subList(1, topics.size()));
+                boolean metrics = false;
+                boolean dead = false;
+                boolean anomaly = false;
+                long deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos();
+                while (!(metrics && dead && anomaly) && System.nanoTime() < deadline) {
+                    for (var item : consumer.poll(Duration.ofMillis(500))) {
+                        metrics |= item.topic().equals(topic + "-metrics")
+                                && item.value().startsWith(time + ",10,2,6000,1500.000,");
+                        dead |= item.topic().equals(topic + "-dead") && item.value().endsWith("bad");
+                        anomaly |= item.topic().equals(topic + "-anomalies") && item.value().equals(b);
+                    }
+                }
+                Assert.assertTrue("Expected metrics", metrics);
+                Assert.assertTrue("Expected dead letter", dead);
+                Assert.assertTrue("Expected anomaly", anomaly);
+            } finally {
+                admin.deleteTopics(topics).all().get();
             }
         }
     }

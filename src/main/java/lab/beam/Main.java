@@ -1,5 +1,6 @@
 package lab.beam;
 
+import java.util.Map;
 import org.apache.beam.sdk.Pipeline;
 import org.apache.beam.sdk.io.TextIO;
 import org.apache.beam.sdk.io.kafka.KafkaIO;
@@ -7,6 +8,8 @@ import org.apache.beam.sdk.options.Default;
 import org.apache.beam.sdk.options.StreamingOptions;
 import org.apache.beam.sdk.options.PipelineOptionsFactory;
 import org.apache.beam.sdk.transforms.Values;
+import org.apache.beam.sdk.transforms.MapElements;
+import org.apache.beam.sdk.values.TypeDescriptors;
 import org.apache.beam.sdk.transforms.windowing.AfterPane;
 import org.apache.beam.sdk.transforms.windowing.AfterWatermark;
 import org.apache.beam.sdk.transforms.windowing.FixedWindows;
@@ -35,6 +38,12 @@ public final class Main {
         void setLatenessSeconds(long value);
         @Default.Long(100) long getEarlyCount();
         void setEarlyCount(long value);
+        @Default.Long(0) long getMaxRecords();
+        void setMaxRecords(long value);
+        @Default.Boolean(false) boolean getFromBeginning();
+        void setFromBeginning(boolean value);
+        @Default.Boolean(false) boolean getAuditEvents();
+        void setAuditEvents(boolean value);
         @Default.Long(4000) long getAnomalyCents();
         void setAnomalyCents(long value);
     }
@@ -42,7 +51,7 @@ public final class Main {
     public static void main(String[] args) {
         Options options = PipelineOptionsFactory.fromArgs(args).withValidation().as(Options.class);
         if (options.getWindowSeconds() <= 0 || options.getLatenessSeconds() < 0
-                || options.getEarlyCount() <= 0 || options.getEarlyCount() > Integer.MAX_VALUE) {
+                || options.getMaxRecords() < 0 || options.getEarlyCount() <= 0 || options.getEarlyCount() > Integer.MAX_VALUE) {
             throw new IllegalArgumentException("Invalid windows or trigger settings");
         }
         Pipeline pipeline = Pipeline.create(options);
@@ -70,18 +79,29 @@ public final class Main {
     }
 
     private static void stream(Pipeline pipeline, Options options) {
-        PCollectionTuple validated = pipeline.apply(KafkaIO.<String, String>read()
+        KafkaIO.Read<String, String> read = KafkaIO.<String, String>read()
                 .withBootstrapServers(options.getBroker()).withTopic(options.getTopic())
                 .withKeyDeserializer(StringDeserializer.class)
                 .withValueDeserializer(StringDeserializer.class)
-                .withCreateTime(Duration.standardSeconds(options.getLatenessSeconds()))
-                .withoutMetadata()).apply(Values.create()).apply(new Validate());
+                .withCreateTime(Duration.standardSeconds(options.getLatenessSeconds()));
+        if (options.getFromBeginning()) {
+            read = read.withConsumerConfigUpdates(Map.of("auto.offset.reset", "earliest"));
+        }
+        if (options.getMaxRecords() > 0) {
+            read = read.withMaxNumRecords(options.getMaxRecords());
+        }
+        PCollectionTuple validated = pipeline.apply(read.withoutMetadata())
+                .apply(Values.create()).apply(new Validate());
         writeKafka(validated.get(Validate.DEAD), options, "dead");
         PCollection<Trip> trips = validated.get(Validate.VALID);
         if (options.getMode().equals("stateful")) {
             trips = trips.apply(new Deduplicate(Duration.standardSeconds(
                     options.getWindowSeconds() + options.getLatenessSeconds()).getMillis()));
             writeKafka(trips.apply(new Anomalies(options.getAnomalyCents())), options, "anomalies");
+        }
+        if (options.getAuditEvents()) {
+            writeKafka(trips.apply("Audit accepted events", MapElements.into(TypeDescriptors.strings())
+                    .via(Trip::encode)), options, "audit");
         }
         PCollection<String> metrics = trips.apply(Window.<Trip>into(
                         FixedWindows.of(Duration.standardSeconds(options.getWindowSeconds())))

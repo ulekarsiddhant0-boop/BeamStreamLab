@@ -59,12 +59,15 @@ def main():
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--input", type=Path, default=Path("data/fixture.csv"))
     p.add_argument("--output", type=Path, default=Path("output/benchmark"))
+    p.add_argument("--prism-location", type=Path, help="Optional verified local Prism executable")
     p.add_argument("--command", help="Optional command with | separating arguments")
     args = p.parse_args()
     if args.repetitions < 3 or min(args.size) < 1:
         p.error("at least three repetitions and positive sizes are required")
     args.output.mkdir(parents=True, exist_ok=True)
     source = [line.split(",") for line in args.input.read_text().splitlines() if line]
+    if not source:
+        p.error("input contains no records")
     records = []
     for size in args.size:
         work = args.output / f"workload-{size}.csv"
@@ -86,6 +89,10 @@ def main():
                     java, "-XX:ActiveProcessorCount=2", "-Xmx768m", "-cp", "build/install/BeamStreamLab/lib/*", "lab.beam.Main"]
                 command = launcher + [
                     f"--runner={runner}", "--mode=batch", f"--input={work}", f"--output={prefix}"]
+                if runner == "PrismRunner" and args.prism_location:
+                    command.append(f"--prismLocation={args.prism_location.resolve()}")
+                if runner == "FlinkRunner":
+                    command.append("--parallelism=2")
                 start = time.perf_counter()
                 row = dict(runner=runner, size=size, repetition=repetition, seed=args.seed)
                 try:
@@ -102,6 +109,8 @@ def main():
                     actual = {}
                     for line in prefix.with_suffix(".csv").read_text().splitlines():
                         _, zone, count, cents, avg, *_ = line.split(",")
+                        if int(zone) in actual:
+                            raise RuntimeError("duplicate aggregate output")
                         actual[int(zone)] = (int(count), int(cents), float(avg))
                     expected = {k: (v[0], v[1], v[2]/v[0]) for k, v in oracle.items()}
                     correct = actual.keys() == expected.keys() and all(
@@ -117,6 +126,11 @@ def main():
                 print(row, flush=True)
     metadata = {"os": platform.platform(), "cpu": platform.processor(),
                 "logical_cpus": os.cpu_count(), "python": sys.version, "java": "17", "beam": "2.78.0", "configuration": vars(args)}
+    try:
+        import psutil
+        metadata["physical_ram_bytes"] = psutil.virtual_memory().total
+    except ImportError:
+        pass
     (args.output / "results.json").write_text(json.dumps(
         {"environment": metadata, "runs": records}, indent=2, default=str))
     fields = sorted(set().union(*(row.keys() for row in records)))
