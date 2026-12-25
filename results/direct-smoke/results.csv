@@ -1,0 +1,7 @@
+records_per_second,repetition,run_ms,runner,seed,size,startup_and_teardown_ms,status,wall_ms
+4.563917666925288,1,21911,DirectRunner,42,100,19716,verified,41627
+1.7351170336439192,2,57633,DirectRunner,42,100,181404,verified,239037
+16.877637130801688,3,5925,DirectRunner,42,100,14027,verified,19952
+72.03572972194209,1,13882,DirectRunner,42,1000,13701,verified,27583
+105.8873358746294,2,9444,DirectRunner,42,1000,19961,verified,29405
+94.63423866754992,3,10567,DirectRunner,42,1000,13872,verified,24439

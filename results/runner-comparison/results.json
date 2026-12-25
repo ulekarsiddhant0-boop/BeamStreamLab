@@ -1,0 +1,158 @@
+{
+  "experiments": [
+    {
+      "environment": {
+        "os": "Windows-11-10.0.26300-SP0",
+        "cpu": "Intel64 Family 6 Model 154 Stepping 4, GenuineIntel",
+        "logical_cpus": 8,
+        "python": "3.13.17 (tags/v3.13.17:64e080d, Oct 21 2026, 14:08:53) [MSC v.1944 64 bit (AMD64)]",
+        "java": "17",
+        "beam": "2.78.0",
+        "configuration": {
+          "runner": [
+            "DirectRunner",
+            "FlinkRunner"
+          ],
+          "size": [
+            100
+          ],
+          "repetitions": 3,
+          "seed": 42,
+          "input": "data\\downloads\\trips.csv",
+          "output": "output\\runner-comparison",
+          "prism_location": null,
+          "command": null
+        },
+        "physical_ram_bytes": 8259358720
+      },
+      "runs": [
+        {
+          "runner": "DirectRunner",
+          "size": 100,
+          "repetition": 1,
+          "seed": 42,
+          "peak_local_rss_bytes": 247566336,
+          "wall_ms": 21193,
+          "run_ms": 9812,
+          "startup_and_teardown_ms": 11381,
+          "status": "verified",
+          "records_per_second": 10.191602119853242
+        },
+        {
+          "runner": "DirectRunner",
+          "size": 100,
+          "repetition": 2,
+          "seed": 42,
+          "peak_local_rss_bytes": 240701440,
+          "wall_ms": 16436,
+          "run_ms": 3261,
+          "startup_and_teardown_ms": 13175,
+          "status": "verified",
+          "records_per_second": 30.665440049064703
+        },
+        {
+          "runner": "DirectRunner",
+          "size": 100,
+          "repetition": 3,
+          "seed": 42,
+          "peak_local_rss_bytes": 276533248,
+          "wall_ms": 10490,
+          "run_ms": 4564,
+          "startup_and_teardown_ms": 5926,
+          "status": "verified",
+          "records_per_second": 21.910604732690622
+        },
+        {
+          "runner": "FlinkRunner",
+          "size": 100,
+          "repetition": 1,
+          "seed": 42,
+          "peak_local_rss_bytes": 455684096,
+          "wall_ms": 21293,
+          "run_ms": 11709,
+          "startup_and_teardown_ms": 9584,
+          "status": "verified",
+          "records_per_second": 8.540438978563499
+        },
+        {
+          "runner": "FlinkRunner",
+          "size": 100,
+          "repetition": 2,
+          "seed": 42,
+          "peak_local_rss_bytes": 449671168,
+          "wall_ms": 20044,
+          "run_ms": 12369,
+          "startup_and_teardown_ms": 7675,
+          "status": "verified",
+          "records_per_second": 8.084727948904519
+        },
+        {
+          "runner": "FlinkRunner",
+          "size": 100,
+          "repetition": 3,
+          "seed": 42,
+          "peak_local_rss_bytes": 419266560,
+          "wall_ms": 13275,
+          "run_ms": 8548,
+          "startup_and_teardown_ms": 4727,
+          "status": "verified",
+          "records_per_second": 11.69864295741694
+        }
+      ]
+    },
+    {
+      "environment": {
+        "os": "Windows-11-10.0.26300-SP0",
+        "cpu": "Intel64 Family 6 Model 154 Stepping 4, GenuineIntel",
+        "logical_cpus": 8,
+        "python": "3.13.17 (tags/v3.13.17:64e080d, Oct 21 2026, 14:08:53) [MSC v.1944 64 bit (AMD64)]",
+        "java": "17",
+        "beam": "2.78.0",
+        "configuration": {
+          "runner": [
+            "PrismRunner"
+          ],
+          "size": [
+            100
+          ],
+          "repetitions": 3,
+          "seed": 42,
+          "input": "data\\downloads\\trips.csv",
+          "output": "output\\prism-comparison",
+          "prism_location": "build\\prism\\prism.exe",
+          "command": null
+        },
+        "physical_ram_bytes": 8259358720
+      },
+      "runs": [
+        {
+          "runner": "PrismRunner",
+          "size": 100,
+          "repetition": 1,
+          "seed": 42,
+          "peak_local_rss_bytes": 260558848,
+          "wall_ms": 13344,
+          "status": "failed: exit=1; see log"
+        },
+        {
+          "runner": "PrismRunner",
+          "size": 100,
+          "repetition": 2,
+          "seed": 42,
+          "peak_local_rss_bytes": 280952832,
+          "wall_ms": 11332,
+          "status": "failed: exit=1; see log"
+        },
+        {
+          "runner": "PrismRunner",
+          "size": 100,
+          "repetition": 3,
+          "seed": 42,
+          "peak_local_rss_bytes": 241065984,
+          "wall_ms": 7057,
+          "status": "failed: exit=1; see log"
+        }
+      ]
+    }
+  ]
+}

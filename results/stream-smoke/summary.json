@@ -1,0 +1,22 @@
+{
+  "20:5": {
+    "verified": 3,
+    "producer_ms": 1149.0,
+    "pipeline_wall_ms": 16533.0,
+    "observed_records_per_second": 1.2097018085042037,
+    "audit_latency_p50_ms": 12308.417,
+    "audit_latency_p95_ms": 12561.056,
+    "audit_latency_p99_ms": 15677.237,
+    "peak_rss_mib": 324.9453125
+  },
+  "100:10": {
+    "verified": 3,
+    "producer_ms": 484.0,
+    "pipeline_wall_ms": 15905.0,
+    "observed_records_per_second": 1.2574662055957246,
+    "audit_latency_p50_ms": 14691.065,
+    "audit_latency_p95_ms": 14816.739,
+    "audit_latency_p99_ms": 15020.393,
+    "peak_rss_mib": 336.515625
+  }
+}

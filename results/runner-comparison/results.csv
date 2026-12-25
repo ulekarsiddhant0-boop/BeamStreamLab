@@ -1,0 +1,10 @@
+peak_local_rss_bytes,records_per_second,repetition,run_ms,runner,seed,size,startup_and_teardown_ms,status,wall_ms
+247566336,10.191602119853242,1,9812,DirectRunner,42,100,11381,verified,21193
+240701440,30.665440049064703,2,3261,DirectRunner,42,100,13175,verified,16436
+276533248,21.910604732690622,3,4564,DirectRunner,42,100,5926,verified,10490
+455684096,8.540438978563499,1,11709,FlinkRunner,42,100,9584,verified,21293
+449671168,8.084727948904519,2,12369,FlinkRunner,42,100,7675,verified,20044
+419266560,11.69864295741694,3,8548,FlinkRunner,42,100,4727,verified,13275
+260558848,,1,,PrismRunner,42,100,,failed: exit=1; see log,13344
+280952832,,2,,PrismRunner,42,100,,failed: exit=1; see log,11332
+241065984,,3,,PrismRunner,42,100,,failed: exit=1; see log,7057

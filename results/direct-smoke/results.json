@@ -1,0 +1,90 @@
+{
+  "environment": {
+    "os": "Windows-11-10.0.26300-SP0",
+    "cpu": "Intel64 Family 6 Model 154 Stepping 4, GenuineIntel",
+    "logical_cpus": 8,
+    "beam": "2.78.0",
+    "configuration": {
+      "runner": [
+        "DirectRunner"
+      ],
+      "size": [
+        100,
+        1000
+      ],
+      "repetitions": 3,
+      "seed": 42,
+      "input": "data\\downloads\\trips.csv",
+      "output": "output\\direct-verified",
+      "command": null
+    }
+  },
+  "runs": [
+    {
+      "runner": "DirectRunner",
+      "size": 100,
+      "repetition": 1,
+      "seed": 42,
+      "wall_ms": 41627,
+      "run_ms": 21911,
+      "startup_and_teardown_ms": 19716,
+      "status": "verified",
+      "records_per_second": 4.563917666925288
+    },
+    {
+      "runner": "DirectRunner",
+      "size": 100,
+      "repetition": 2,
+      "seed": 42,
+      "wall_ms": 239037,
+      "run_ms": 57633,
+      "startup_and_teardown_ms": 181404,
+      "status": "verified",
+      "records_per_second": 1.7351170336439192
+    },
+    {
+      "runner": "DirectRunner",
+      "size": 100,
+      "repetition": 3,
+      "seed": 42,
+      "wall_ms": 19952,
+      "run_ms": 5925,
+      "startup_and_teardown_ms": 14027,
+      "status": "verified",
+      "records_per_second": 16.877637130801688
+    },
+    {
+      "runner": "DirectRunner",
+      "size": 1000,
+      "repetition": 1,
+      "seed": 42,
+      "wall_ms": 27583,
+      "run_ms": 13882,
+      "startup_and_teardown_ms": 13701,
+      "status": "verified",
+      "records_per_second": 72.03572972194209
+    },
+    {
+      "runner": "DirectRunner",
+      "size": 1000,
+      "repetition": 2,
+      "seed": 42,
+      "wall_ms": 29405,
+      "run_ms": 9444,
+      "startup_and_teardown_ms": 19961,
+      "status": "verified",
+      "records_per_second": 105.8873358746294
+    },
+    {
+      "runner": "DirectRunner",
+      "size": 1000,
+      "repetition": 3,
+      "seed": 42,
+      "wall_ms": 24439,
+      "run_ms": 10567,
+      "startup_and_teardown_ms": 13872,
+      "status": "verified",
+      "records_per_second": 94.63423866754992
+    }
+  ]
+}

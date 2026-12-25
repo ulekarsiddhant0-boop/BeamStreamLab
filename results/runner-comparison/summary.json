@@ -1,0 +1,20 @@
+{
+  "DirectRunner": {
+    "verified": 3,
+    "median_throughput": 21.910604732690622,
+    "median_run_ms": 4564,
+    "median_peak_rss_mib": 236.09765625,
+    "median_wall_ms": 16436
+  },
+  "FlinkRunner": {
+    "verified": 3,
+    "median_throughput": 8.540438978563499,
+    "median_run_ms": 11709,
+    "median_peak_rss_mib": 428.83984375,
+    "median_wall_ms": 20044
+  },
+  "PrismRunner": {
+    "verified": 0,
+    "error": "Windows Application Control blocked Prism executable (4551)"
+  }
+}

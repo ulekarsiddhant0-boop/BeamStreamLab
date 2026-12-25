@@ -10,11 +10,9 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.14.3'
-      - run: gradle check
-      - run: gradle run --args="--mode=batch"
+      - run: ./gradlew check
+      - run: ./gradlew run --args="--mode=batch"
       - run: docker compose up -d --wait
-      - run: gradle brokerTest
+      - run: ./gradlew brokerTest
       - if: always()
         run: docker compose down
