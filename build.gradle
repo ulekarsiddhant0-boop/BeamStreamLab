@@ -19,6 +19,7 @@ dependencies {
     if (project.hasProperty('allRunners')) {
         runtimeOnly "org.apache.beam:beam-runners-flink-1.20:${beam}"
         runtimeOnly "org.apache.beam:beam-runners-prism-java:${beam}"
+        runtimeOnly 'com.github.jbellis:jamm:0.4.0'
     }
     runtimeOnly 'org.slf4j:slf4j-simple:2.0.17'
     testImplementation 'junit:junit:4.13.2'

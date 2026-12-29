@@ -5,20 +5,22 @@ import org.apache.beam.sdk.Pipeline;
 import org.apache.beam.sdk.io.TextIO;
 import org.apache.beam.sdk.io.kafka.KafkaIO;
 import org.apache.beam.sdk.options.Default;
-import org.apache.beam.sdk.options.StreamingOptions;
 import org.apache.beam.sdk.options.PipelineOptionsFactory;
-import org.apache.beam.sdk.transforms.Values;
+import org.apache.beam.sdk.options.StreamingOptions;
 import org.apache.beam.sdk.transforms.MapElements;
-import org.apache.beam.sdk.values.TypeDescriptors;
+import org.apache.beam.sdk.transforms.Values;
+import org.apache.beam.sdk.transforms.WithTimestamps;
 import org.apache.beam.sdk.transforms.windowing.AfterPane;
 import org.apache.beam.sdk.transforms.windowing.AfterWatermark;
 import org.apache.beam.sdk.transforms.windowing.FixedWindows;
 import org.apache.beam.sdk.transforms.windowing.Window;
 import org.apache.beam.sdk.values.PCollection;
 import org.apache.beam.sdk.values.PCollectionTuple;
+import org.apache.beam.sdk.values.TypeDescriptors;
 import org.apache.kafka.common.serialization.StringDeserializer;
 import org.apache.kafka.common.serialization.StringSerializer;
 import org.joda.time.Duration;
+import org.joda.time.Instant;
 
 public final class Main {
     public interface Options extends StreamingOptions {
@@ -44,6 +46,8 @@ public final class Main {
         void setFromBeginning(boolean value);
         @Default.Boolean(false) boolean getAuditEvents();
         void setAuditEvents(boolean value);
+        @Default.Boolean(false) boolean getBatchGlobal();
+        void setBatchGlobal(boolean value);
         @Default.Long(4000) long getAnomalyCents();
         void setAnomalyCents(long value);
     }
@@ -51,7 +55,8 @@ public final class Main {
     public static void main(String[] args) {
         Options options = PipelineOptionsFactory.fromArgs(args).withValidation().as(Options.class);
         if (options.getWindowSeconds() <= 0 || options.getLatenessSeconds() < 0
-                || options.getMaxRecords() < 0 || options.getEarlyCount() <= 0 || options.getEarlyCount() > Integer.MAX_VALUE) {
+                || options.getMaxRecords() < 0 || options.getEarlyCount() <= 0
+                || options.getEarlyCount() > Integer.MAX_VALUE) {
             throw new IllegalArgumentException("Invalid windows or trigger settings");
         }
         Pipeline pipeline = Pipeline.create(options);
@@ -69,10 +74,27 @@ public final class Main {
         }
     }
 
+    /**
+     * Attaches event-time pickup timestamps and fixed windows in batch mode so
+     * batch and stream pipelines produce identical window keys on the same input.
+     * Pass {@code --batchGlobal=true} to aggregate in a single global window.
+     */
+    static PCollection<String> batchMetrics(PCollection<Trip> valid, long windowSeconds, boolean global) {
+        PCollection<Trip> scoped = valid;
+        if (!global) {
+            scoped = valid.apply("Assign pickup event time",
+                    WithTimestamps.of(trip -> Instant.ofEpochMilli(trip.pickup())))
+                    .setCoder(TripCoder.of())
+                    .apply("Batch fixed windows",
+                            Window.into(FixedWindows.of(Duration.standardSeconds(windowSeconds))));
+        }
+        return scoped.apply(new WindowMetrics());
+    }
+
     private static void batch(Pipeline pipeline, Options options) {
         PCollectionTuple validated = pipeline.apply(TextIO.read().from(options.getInput()))
                 .apply(new Validate());
-        validated.get(Validate.VALID).apply(new WindowMetrics())
+        batchMetrics(validated.get(Validate.VALID), options.getWindowSeconds(), options.getBatchGlobal())
                 .apply("Metrics file", TextIO.write().to(options.getOutput()).withSuffix(".csv").withoutSharding());
         validated.get(Validate.DEAD)
                 .apply("Dead file", TextIO.write().to(options.getOutput() + "-dead").withoutSharding());

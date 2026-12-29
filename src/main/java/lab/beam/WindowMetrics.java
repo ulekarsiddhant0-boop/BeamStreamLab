@@ -2,7 +2,6 @@ package lab.beam;
 
 import java.io.Serializable;
 import java.util.Locale;
-import org.apache.beam.sdk.coders.SerializableCoder;
 import org.apache.beam.sdk.coders.KvCoder;
 import org.apache.beam.sdk.coders.VarIntCoder;
 import org.apache.beam.sdk.transforms.Combine;
@@ -18,7 +17,10 @@ import org.apache.beam.sdk.values.PCollection;
 public final class WindowMetrics extends PTransform<PCollection<Trip>, PCollection<String>> {
     public record Totals(long count, long cents, long duration) implements Serializable {
         Totals plus(Totals other) {
-            return new Totals(count + other.count, cents + other.cents, duration + other.duration);
+            return new Totals(
+                    Math.addExact(count, other.count),
+                    Math.addExact(cents, other.cents),
+                    Math.addExact(duration, other.duration));
         }
     }
 
@@ -30,10 +32,17 @@ public final class WindowMetrics extends PTransform<PCollection<Trip>, PCollecti
                 out.output(KV.of(trip.zone(),
                         new Totals(1, trip.cents(), trip.dropoff() - trip.pickup())));
             }
-        })).setCoder(KvCoder.of(VarIntCoder.of(), SerializableCoder.of(Totals.class)))
+        })).setCoder(KvCoder.of(VarIntCoder.of(), TotalsCoder.of()))
                 .apply("Aggregate", Combine.perKey(new Combine.BinaryCombineFn<Totals>() {
-                    @Override public Totals apply(Totals a, Totals b) { return a.plus(b); }
-                    @Override public Totals identity() { return new Totals(0, 0, 0); }
+                    @Override
+                    public Totals apply(Totals a, Totals b) {
+                        return a.plus(b);
+                    }
+
+                    @Override
+                    public Totals identity() {
+                        return new Totals(0, 0, 0);
+                    }
                 }))
                 .apply("Format", ParDo.of(new DoFn<KV<Integer, Totals>, String>() {
                     @ProcessElement

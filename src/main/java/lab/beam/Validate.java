@@ -1,6 +1,5 @@
 package lab.beam;
 
-import org.apache.beam.sdk.coders.SerializableCoder;
 import org.apache.beam.sdk.transforms.DoFn;
 import org.apache.beam.sdk.transforms.PTransform;
 import org.apache.beam.sdk.transforms.ParDo;
@@ -25,7 +24,7 @@ public final class Validate extends PTransform<PCollection<String>, PCollectionT
                 }
             }
         }).withOutputTags(VALID, TupleTagList.of(DEAD)));
-        result.get(VALID).setCoder(SerializableCoder.of(Trip.class));
+        result.get(VALID).setCoder(TripCoder.of());
         return result;
     }
 }
