@@ -1,5 +1,7 @@
 name: Java CI
+
 on: [push, pull_request]
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -11,7 +13,12 @@ jobs:
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
       - run: ./gradlew check
-      - run: ./gradlew run --args="--mode=batch"
+      - run: ./gradlew run --args="--mode=batch --windowSeconds=60"
+      - name: Verify runner portability (Direct, Flink 1.20, Prism) on Linux
+        run: |
+          ./gradlew -PallRunners run --args="--runner=DirectRunner --mode=batch --output=output/direct-batch"
+          ./gradlew -PallRunners run --args="--runner=FlinkRunner --mode=batch --output=output/flink-batch"
+          ./gradlew -PallRunners run --args="--runner=PrismRunner --mode=batch --output=output/prism-batch"
       - run: docker compose up -d --wait
       - run: ./gradlew brokerTest
       - if: always()

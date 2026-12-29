@@ -67,8 +67,10 @@ python scripts/benchmark.py --runner DirectRunner PrismRunner FlinkRunner --size
 
 See [runner capabilities](docs/RUNNER_CAPABILITIES.md), [architecture](docs/ARCHITECTURE.md),
 [methodology](docs/BENCHMARK_METHODOLOGY.md), [results](docs/EXPERIMENT_RESULTS.md),
-[limitations](docs/LIMITATIONS.md), [decisions](docs/DESIGN_DECISIONS.md) and
-[learning guide](docs/LEARNING_GUIDE.md).
+[limitations](docs/LIMITATIONS.md), [decisions](docs/DESIGN_DECISIONS.md),
+[learning guide](docs/LEARNING_GUIDE.md), and the latest upgrade summaries in
+[ARCHITECTURE.md](ARCHITECTURE.md), [BENCHMARKS.md](BENCHMARKS.md), and
+[INTERVIEW_PREPARATION.md](INTERVIEW_PREPARATION.md).
 
 AI assistance generated and reviewed substantial portions of this repository.
 Before publishing, personally reproduce the tests, inspect each transform,

@@ -11,8 +11,8 @@ import java.util.Map;
 import java.util.Properties;
 import java.util.Random;
 import java.util.UUID;
-import java.util.concurrent.Executors;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import org.apache.kafka.clients.admin.AdminClient;
 import org.apache.kafka.clients.admin.NewTopic;
@@ -22,11 +22,15 @@ import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.common.serialization.StringDeserializer;
 import org.apache.kafka.common.serialization.StringSerializer;
 
-/** Finite real-broker workload; audit latency is measured after record validation. */
+/**
+ * Finite real-broker workload measuring both overall (cold-start included) and
+ * post-warmup steady-state audit latency, while tracking window revisions by pane index.
+ */
 public final class StreamBenchmark {
     private StreamBenchmark() {}
 
     private record ZoneWindow(long start, int zone) {}
+    private record PaneObservation(long paneIndex, double count, double cents, double avgDuration) {}
     private record Totals(long count, long cents, long duration) {
         Totals add(Trip trip) {
             return new Totals(count + 1, cents + trip.cents(), duration + trip.dropoff() - trip.pickup());
@@ -34,8 +38,13 @@ public final class StreamBenchmark {
     }
 
     public static void main(String[] args) throws Exception {
-        if (args.length != 6) {
-            throw new IllegalArgumentException("StreamBenchmark input broker count rate windowSeconds seed");
+        if (args.length < 6 || args.length > 7) {
+            throw new IllegalArgumentException(
+                    "StreamBenchmark input broker count rate windowSeconds seed [stream|stateful]");
+        }
+        String mode = args.length == 7 ? args[6] : "stream";
+        if (!mode.equals("stream") && !mode.equals("stateful")) {
+            throw new IllegalArgumentException("mode must be stream or stateful");
         }
         List<Trip> source = Files.readAllLines(Path.of(args[0])).stream()
                 .filter(line -> !line.isBlank()).map(Trip::parse).toList();
@@ -46,13 +55,17 @@ public final class StreamBenchmark {
         if (source.isEmpty() || count < 1 || !(rate > 0 && Double.isFinite(rate)) || window < 1) {
             throw new IllegalArgumentException("Invalid workload");
         }
+        int warmupCount = Math.min(count / 4, 25);
         String topic = "beam-bench-" + UUID.randomUUID();
         Properties config = new Properties();
         config.put("bootstrap.servers", args[1]);
         config.put("group.id", topic);
         config.put("auto.offset.reset", "earliest");
         config.put("acks", "all");
-        List<String> topics = List.of(topic, topic + "-audit", topic + "-metrics", topic + "-dead");
+        List<String> topics = new ArrayList<>(List.of(topic, topic + "-audit", topic + "-metrics", topic + "-dead"));
+        if (mode.equals("stateful")) {
+            topics.add(topic + "-anomalies");
+        }
         var pool = Executors.newFixedThreadPool(2);
         Map<String, Long> sent = new ConcurrentHashMap<>();
         Map<ZoneWindow, Totals> expected = new HashMap<>();
@@ -66,17 +79,18 @@ public final class StreamBenchmark {
                     .toList()).all().get(30, TimeUnit.SECONDS);
             long pipelineStart = System.nanoTime();
             var result = pool.submit(() -> Main.main(new String[]{"--runner=DirectRunner",
-                    "--mode=stream", "--broker=" + args[1], "--topic=" + topic,
+                    "--mode=" + mode, "--broker=" + args[1], "--topic=" + topic,
                     "--fromBeginning=true", "--maxRecords=" + count, "--auditEvents=true",
                     "--windowSeconds=" + window, "--latenessSeconds=30", "--earlyCount=" + (count + 1)}));
             try {
-                // This finite experiment includes any runner warm-up in the observed latency.
-                consumer.subscribe(topics.subList(1, topics.size()));
+                consumer.subscribe(List.of(topic + "-audit", topic + "-metrics", topic + "-dead"));
                 var production = pool.submit(() -> {
                     long producerStart = System.nanoTime();
                     for (int i = 0; i < count; i++) {
                         long remaining = (long) (i * 1e9 / rate) - (System.nanoTime() - producerStart);
-                        if (remaining > 0) Thread.sleep(remaining / 1000000, (int) (remaining % 1000000));
+                        if (remaining > 0) {
+                            Thread.sleep(remaining / 1000000, (int) (remaining % 1000000));
+                        }
                         Trip template = source.get(random.nextInt(source.size()));
                         long now = System.currentTimeMillis();
                         Trip event = template.shift(now - template.pickup(), "event-" + i);
@@ -89,7 +103,7 @@ public final class StreamBenchmark {
                     return (System.nanoTime() - producerStart) / 1000000;
                 });
                 Map<String, Double> latencies = new HashMap<>();
-                Map<ZoneWindow, double[]> observed = new HashMap<>();
+                Map<ZoneWindow, PaneObservation> observed = new HashMap<>();
                 long deadline = System.nanoTime() + Duration.ofSeconds(150).toNanos();
                 while (System.nanoTime() < deadline) {
                     for (var item : consumer.poll(Duration.ofMillis(100))) {
@@ -103,8 +117,14 @@ public final class StreamBenchmark {
                             String[] fields = item.value().split(",");
                             ZoneWindow key = new ZoneWindow(Long.parseLong(fields[0]),
                                     Integer.parseInt(fields[1]));
-                            observed.put(key, new double[]{Long.parseLong(fields[2]),
-                                    Long.parseLong(fields[3]), Double.parseDouble(fields[4])});
+                            long paneIndex = Long.parseLong(fields[6]);
+                            PaneObservation candidate = new PaneObservation(
+                                    paneIndex,
+                                    Double.parseDouble(fields[2]),
+                                    Double.parseDouble(fields[3]),
+                                    Double.parseDouble(fields[4]));
+                            observed.merge(key, candidate,
+                                    (prev, next) -> next.paneIndex() >= prev.paneIndex() ? next : prev);
                         } else {
                             throw new IllegalStateException("Unexpected dead letter: " + item.value());
                         }
@@ -112,11 +132,17 @@ public final class StreamBenchmark {
                     if (result.isDone() && production.isDone() && latencies.size() == count) {
                         production.get();
                         result.get();
-                        if (observed.size() != expected.size()) continue;
+                        if (observed.size() != expected.size()) {
+                            continue;
+                        }
                         break;
                     }
-                    if (result.isDone()) result.get();
-                    if (production.isDone()) production.get();
+                    if (result.isDone()) {
+                        result.get();
+                    }
+                    if (production.isDone()) {
+                        production.get();
+                    }
                 }
                 long producerMillis = production.get(10, TimeUnit.SECONDS);
                 result.get(10, TimeUnit.SECONDS);
@@ -125,19 +151,25 @@ public final class StreamBenchmark {
                 }
                 for (var entry : expected.entrySet()) {
                     Totals value = entry.getValue();
-                    double[] actual = observed.get(entry.getKey());
-                    if (actual[0] != value.count || actual[1] != value.cents
-                            || Math.abs(actual[2] - (double) value.duration / value.count) >= .001) {
+                    PaneObservation actual = observed.get(entry.getKey());
+                    if (actual.count() != value.count || actual.cents() != value.cents
+                            || Math.abs(actual.avgDuration() - (double) value.duration / value.count) >= .001) {
                         throw new IllegalStateException("Incorrect window totals: " + entry.getKey());
                     }
                 }
-                List<Double> sorted = new ArrayList<>(latencies.values());
-                sorted.sort(Double::compare);
+                List<Double> allSorted = new ArrayList<>(latencies.values());
+                allSorted.sort(Double::compare);
+                List<Double> steadySorted = new ArrayList<>();
+                for (int i = warmupCount; i < count; i++) {
+                    steadySorted.add(latencies.get("event-" + i));
+                }
+                steadySorted.sort(Double::compare);
                 long wall = (System.nanoTime() - pipelineStart) / 1000000;
                 System.out.printf(Locale.ROOT,
-                        "STREAM_RESULT=%d,%.3f,%d,%d,%d,%d,%.3f,%.3f,%.3f,%d%n",
-                        count, rate, window, seed, producerMillis, wall,
-                        percentile(sorted, .50), percentile(sorted, .95), percentile(sorted, .99),
+                        "STREAM_RESULT=%s,%d,%.3f,%d,%d,%d,%d,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%d%n",
+                        mode, count, rate, window, seed, producerMillis, wall,
+                        percentile(allSorted, .50), percentile(allSorted, .95), percentile(allSorted, .99),
+                        percentile(steadySorted, .50), percentile(steadySorted, .95), percentile(steadySorted, .99),
                         expected.size());
             } finally {
                 result.cancel(true);
