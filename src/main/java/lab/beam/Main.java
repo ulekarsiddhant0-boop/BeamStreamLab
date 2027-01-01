@@ -2,8 +2,11 @@ package lab.beam;
 
 import java.util.Map;
 import org.apache.beam.sdk.Pipeline;
+import org.apache.beam.sdk.PipelineResult;
 import org.apache.beam.sdk.io.TextIO;
 import org.apache.beam.sdk.io.kafka.KafkaIO;
+import org.apache.beam.sdk.metrics.MetricResult;
+import org.apache.beam.sdk.metrics.MetricsFilter;
 import org.apache.beam.sdk.options.Default;
 import org.apache.beam.sdk.options.PipelineOptionsFactory;
 import org.apache.beam.sdk.options.StreamingOptions;
@@ -66,11 +69,29 @@ public final class Main {
             default -> throw new IllegalArgumentException("Unknown mode " + options.getMode());
         }
         long start = System.nanoTime();
-        var result = pipeline.run();
+        PipelineResult result = pipeline.run();
         result.waitUntilFinish();
         System.out.printf("RUN_MS=%d%n", (System.nanoTime() - start) / 1000000);
-        if (result.getState() != org.apache.beam.sdk.PipelineResult.State.DONE) {
+        if (result.getState() != PipelineResult.State.DONE) {
             throw new IllegalStateException("Pipeline finished in " + result.getState());
+        }
+        printCounters(result);
+    }
+
+    private static void printCounters(PipelineResult result) {
+        try {
+            for (MetricResult<Long> metric : result.metrics()
+                    .queryMetrics(MetricsFilter.builder().build()).getCounters()) {
+                long value;
+                try {
+                    value = metric.getCommitted();
+                } catch (UnsupportedOperationException ignored) {
+                    value = metric.getAttempted();
+                }
+                System.out.printf("METRIC_%s=%d%n", metric.getName().getName(), value);
+            }
+        } catch (UnsupportedOperationException ignored) {
+            // Some portable runners do not support metric querying after completion.
         }
     }
 

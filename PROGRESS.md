@@ -1,7 +1,7 @@
 # Progress
 
-- M1: Local Git repository initialized; Java 17, Gradle 8.14.3 and Beam 2.78.0 pinned.
-- M2: Official NYC TLC parquet downloaded and 1,000 canonical trip records prepared. Offline batch demo verified.
-- M3-M4: Kafka replay, streaming and stateful modes, reusable transforms, seven transform tests and two live broker integration tests passed. Replay CLI confirmed ten duplicate sends.
-- M5-M6: DirectRunner and Flink bounded benchmarks verified; raw CSV/JSON, memory samples and charts saved. Prism attempted three times and blocked by Windows Application Control (4551). Six finite Kafka rate/window experiments verified with audit latency percentiles.
-- M7: CI, documentation, local Git commits and final verification. Sustained streaming and restart recovery experiments remain documented in LIMITATIONS.md.
+- **M1 — Project foundation:** Java 17, Gradle 8.14.3 wrapper (pinned checksum), Checkstyle, Apache Beam `2.78.0`, and Apache-2.0 `LICENSE`.
+- **M2 — Real public dataset:** Official NYC TLC January 2025 yellow taxi parquet converted into validated canonical CSV (`scripts/prepare_dataset.py`).
+- **M3–M4 — Streaming & stateful transforms:** Kafka 4.0 KRaft compose stack, rate-controlled `Replay` CLI, `Validate` / `Deduplicate` (`ValueState` + event-time timer) / `Anomalies` / `WindowMetrics`, deterministic `TripCoder` & `TotalsCoder`, checked `Math.addExact` aggregation, Beam `Metrics` counters, unit tests (`TransformsTest`), and live broker integration tests (`KafkaBrokerIT`).
+- **M5–M6 — Benchmarks & runner parity:** Fixed `scripts/benchmark.py` (windowed & global oracle alignment, empty dead-letter assertions, `summary.json`, Python 3.10+ HTML report) and `scripts/stream_benchmark.py` (14-field parser with steady-state latency percentiles + stateful anomaly verification in `StreamBenchmark.java`). Added `scripts/check_parity.py` and `scripts/test_benchmarks.py`.
+- **M7 — CI & documentation:** GitHub Actions runs Python benchmark unit tests, `./gradlew check`, cross-runner batch parity (`DirectRunner`, `FlinkRunner 1.20`, `PrismRunner`), 3-runner bounded benchmark artifact upload, and live Kafka `brokerTest`. Sustained unbounded streaming and automated restart/checkpoint recovery remain documented in [docs/LIMITATIONS.md](docs/LIMITATIONS.md).

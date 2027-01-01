@@ -1,39 +1,77 @@
 # BeamStreamLab
 
-A Java 17 Apache Beam laboratory for inspecting taxi demand, revenue, event-time
-aggregation, duplicate suppression and runner performance.
+![Java CI](https://github.com/ulekarsiddhant0-boop/BeamStreamLab/actions/workflows/ci.yml/badge.svg)
+[![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
+
+A Java 17 Apache Beam (`2.78.0`) laboratory for distributed NYC taxi demand and revenue analytics, Kafka 4.0 KRaft event-time replay, stateful deduplication with event-time expiry timers, custom deterministic coders, Beam metrics observability, and reproducible cross-runner benchmarks (`DirectRunner`, `FlinkRunner 1.20`, and `PrismRunner`).
+
+## Why this project exists
+
+BeamStreamLab demonstrates the **Apache Beam Unified Model** end to end on real public data ([NYC TLC Yellow Taxi Trip Records](https://www.nyc.gov/site/tlc/about/tlc-trip-record-data.page)):
+
+| Dimension | Implementation |
+|---|---|
+| **What** | Per-zone count, integer-cent revenue, and mean trip duration via `Combine.perKey` (`Totals` monoid + `Math.addExact`) |
+| **Where** | Event-time `FixedWindows` keyed on pickup timestamp in both batch (`WithTimestamps`) and Kafka stream (`createTime`) modes (`--batchGlobal=true` for global windowing) |
+| **When** | `AfterWatermark.pastEndOfWindow()` with configurable early (`--earlyCount`) and late (1 element) firings plus `--latenessSeconds` |
+| **How** | `accumulatingFiredPanes()`, emitting append-only revisions tagged with `PaneInfo.Timing` and `paneIndex` |
+| **State & Timers** | Keyed `ValueState<Boolean>` + `TimeDomain.EVENT_TIME` expiry timer in `Deduplicate` |
+| **Coders & Metrics** | Zero-reflection deterministic `TripCoder` & `TotalsCoder`; Beam `Metrics` counters (`valid_trips`, `dead_letter_trips`, `unique_trips`, `duplicate_trips`, `expired_keys`, `anomaly_trips`) |
+
+```mermaid
+flowchart LR
+  TLC["NYC TLC Parquet"] --> CSV["Canonical CSV"]
+  CSV --> Batch["Batch TextIO"]
+  CSV --> Replay["Rate-controlled Replay"]
+  Replay --> Kafka["Kafka 4.0 trips"]
+  Kafka --> Validate["Validate (TupleTag + Counters)"]
+  Batch --> Validate
+  Validate -->|DEAD| Dead["Dead-letter topic / file"]
+  Validate -->|"VALID (TripCoder)"| Mode{"mode"}
+  Mode -->|stateful| Dedup["Deduplicate (ValueState + Event-Time Timer)"]
+  Dedup --> Anom["Anomalies filter"]
+  Dedup --> Win["FixedWindows + Watermark + Early/Late Panes"]
+  Mode -->|"stream / batch"| Win
+  Win --> Combine["WindowMetrics (Combine.perKey + TotalsCoder + addExact)"]
+  Combine --> Sink["Kafka metrics / CSV output"]
+```
 
 ## Quick start
 
-Install Java 17, Python 3.10+ and Docker Desktop/Engine for Kafka.
-The checked-in Gradle wrapper pins 8.14.3 and its distribution checksum.
+Prerequisites: Java 17, Python 3.10+, and Docker Engine/Desktop (for Kafka streaming and broker integration tests). The checked-in Gradle wrapper pins Gradle `8.14.3` and its distribution checksum.
 
 ```sh
-./gradlew check
-./gradlew run --args="--mode=batch"
-./gradlew installDist
-python scripts/benchmark.py --size 100 1000 --runner DirectRunner
+./gradlew check installDist
+python -m unittest discover -s scripts -p "test_*.py" -v
+./gradlew run --args="--mode=batch --windowSeconds=60"
+python scripts/benchmark.py --size 100 1000 --runner DirectRunner --window-seconds 60
 ```
 
-On Windows use PowerShell, replace ./gradlew with .\gradlew.bat and
-set JAVA_HOME to the Java 17 installation.
-The offline fixture is synthetic and contains four taxi-shaped records. Expected
-zone 10: 2 trips, 3000 cents, 900000 ms average. Zone 20: 2 trips, 6000
-cents, 450000 ms average.
+On Windows PowerShell, replace `./gradlew` with `.\gradlew.bat` and ensure `JAVA_HOME` points to JDK 17.
 
-## Real data
+### Offline fixture (`data/fixture.csv`)
+
+The 4-row synthetic fixture verifies both event-time windowing parity and legacy global aggregation:
+
+- **Default (`--mode=batch --windowSeconds=60`):** Zone 20 spans two 60-second windows, producing **3 rows**:
+  - `1735689600000,10,2,3000,900000.000,ON_TIME,0`
+  - `1735689600000,20,1,5000,300000.000,ON_TIME,0`
+  - `1735689660000,20,1,1000,600000.000,ON_TIME,0`
+- **Global (`--mode=batch --batchGlobal=true`):** Produces **2 rows** (saved in [`results/fixture-demo.csv`](results/fixture-demo.csv)):
+  - `global,10,2,3000,900000.000,ON_TIME,0`
+  - `global,20,2,6000,450000.000,ON_TIME,0`
+
+## Real dataset (NYC TLC Yellow Taxi)
 
 ```sh
 python -m pip install pyarrow==21.0.0
 python scripts/prepare_dataset.py --month 2025-01 --limit 10000
-./gradlew run --args="--mode=batch --input=data/downloads/trips.csv"
+./gradlew run --args="--mode=batch --input=data/downloads/trips.csv --windowSeconds=60"
 ```
 
-Source: [NYC TLC trip records](https://www.nyc.gov/site/tlc/about/tlc-trip-record-data.page).
-The script converts parquet to validated canonical headerless CSV with
-ID, pickup epoch ms, dropoff epoch ms, pickup zone, total cents.
+The script converts official parquet data to validated canonical headerless CSV: `id,pickup_epoch_ms,dropoff_epoch_ms,pickup_zone,total_cents` (UTC interpretation).
 
-## Streaming
+## Streaming with Kafka 4.0 (KRaft)
 
 ```sh
 docker compose up -d --wait
@@ -41,75 +79,49 @@ docker compose up -d --wait
 ./gradlew run --args="--mode=stream --streaming=true --topic=trips"
 ```
 
-In another terminal:
+In a second terminal:
 
 ```sh
 ./gradlew replay --args="data/fixture.csv localhost:29092 trips 100 20 42 0.1 0.1"
 docker compose exec kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server kafka:9092 --topic trips-metrics --from-beginning
 ```
 
-Switch to `--mode=stateful` and a fresh topic for dedup and anomaly experiments.
-Stop streaming with Ctrl+C. For a finite replay on a fresh topic use
-`--maxRecords=100 --fromBeginning=true` after producing 100 messages.
-This is also how the broker integration suite verifies stateful outputs.
-Configure window, lateness, trigger count and anomaly
-threshold using `--windowSeconds`, `--latenessSeconds`, `--earlyCount`, and
-`--anomalyCents`. Each metric row includes window start, zone, count, cents,
-average duration ms, pane timing and pane index. Kafka outputs are append-only
-pane revisions. Inspect the dead and anomalies topics as appropriate.
+Use `--mode=stateful` on a fresh topic to enable event-ID deduplication (`Deduplicate`) and high-fare alerting (`Anomalies`). For finite replays, pass `--maxRecords=N --fromBeginning=true`. Tune windows and triggers with `--windowSeconds`, `--latenessSeconds`, `--earlyCount`, and `--anomalyCents`. Each output line is:
 
-## Runner experiments
+```
+window_start_ms_or_global,zone,count,cents,avg_duration_ms,pane_timing,pane_index
+```
+
+## Cross-runner parity & benchmarks
 
 ```sh
 ./gradlew -PallRunners installDist
-python scripts/benchmark.py --runner DirectRunner PrismRunner FlinkRunner --size 100 1000
+./gradlew -PallRunners run --args="--runner=DirectRunner --mode=batch --windowSeconds=60 --output=output/direct-batch"
+./gradlew -PallRunners run --args="--runner=FlinkRunner --mode=batch --windowSeconds=60 --output=output/flink-batch"
+./gradlew -PallRunners run --args="--runner=PrismRunner --mode=batch --windowSeconds=60 --output=output/prism-batch"
+python scripts/check_parity.py output/direct-batch output/flink-batch output/prism-batch
+python scripts/benchmark.py --runner DirectRunner FlinkRunner PrismRunner --size 100 1000 --window-seconds 60
 ```
 
-See [runner capabilities](docs/RUNNER_CAPABILITIES.md), [architecture](docs/ARCHITECTURE.md),
-[methodology](docs/BENCHMARK_METHODOLOGY.md), [results](docs/EXPERIMENT_RESULTS.md),
-[limitations](docs/LIMITATIONS.md), [decisions](docs/DESIGN_DECISIONS.md),
-[learning guide](docs/LEARNING_GUIDE.md), and the latest upgrade summaries in
-[ARCHITECTURE.md](ARCHITECTURE.md), [BENCHMARKS.md](BENCHMARKS.md), and
-[INTERVIEW_PREPARATION.md](INTERVIEW_PREPARATION.md).
+### Verified runner summary
 
-AI assistance generated and reviewed substantial portions of this repository.
-Before publishing, personally reproduce the tests, inspect each transform,
-verify runner results, investigate data quality and explain the state and
-watermark behavior.
+| Runner | Local Windows Comparison (100 rows, 3 repeats) | Linux CI (`.github/workflows/ci.yml`) |
+|---|---|---|
+| `DirectRunner` | 3/3 verified · 21.91 rec/s · 4,564 ms run · 236.1 MiB RSS | Batch, parity, and live Kafka `brokerTest` verified |
+| `FlinkRunner` (1.20 embedded) | 3/3 verified · 8.54 rec/s · 11,709 ms run · 428.8 MiB RSS | Batch and parity verified |
+| `PrismRunner` | Blocked by Windows Application Control (error 4551) | Batch verified with `jamm:0.4.0` runtime dep |
 
-## Local experiment summary
-
-Seven transform tests and two real Kafka integration tests passed. The offline batch demo matched both expected
-zones, and all six DirectRunner smoke runs using real taxi records matched
-the independent oracle. Median measured throughput was 4.56 records/s for
-100 rows and 94.63 records/s for 1,000 rows. These smoke measurements were
-affected by concurrent test/build activity.
-
-[Experiment results](docs/EXPERIMENT_RESULTS.md) and
-[benchmark chart](results/direct-smoke/report.html).
-
-The same 100-record workload was then run three times each on DirectRunner
-and Flink. All six outputs matched the oracle. Median throughput was
-21.91 and 8.54 records/s respectively. Prism was blocked by Windows
-Application Control (error 4551), despite a checksum-verified official binary.
-
-[Cross-runner results and chart](results/runner-comparison/report.html).
-
-For finite Kafka performance experiments (with the broker running):
+For finite Kafka replay latency experiments (overall cold-start vs post-warmup steady-state p50/p95/p99):
 
 ```sh
 ./gradlew installDist
-python scripts/stream_benchmark.py --input data/downloads/trips.csv --count 20 --config 20:5 100:10
+python scripts/stream_benchmark.py --input data/downloads/trips.csv --count 40 --mode stateful --config 20:5 100:10
 ```
 
-The command compares target producer rates and fixed window sizes, validates
-all distinct audited records and aggregate outputs and emits CSV/JSON with
-producer-to-audit-observation p50, p95 and p99 latencies. The finite workload
-includes runner warm-up and source batching.
+See [benchmarks](BENCHMARKS.md), [architecture](docs/ARCHITECTURE.md), [methodology](docs/BENCHMARK_METHODOLOGY.md), [experiment results](docs/EXPERIMENT_RESULTS.md), [runner capabilities](docs/RUNNER_CAPABILITIES.md), [limitations](docs/LIMITATIONS.md), [design decisions](docs/DESIGN_DECISIONS.md), and [learning guide](docs/LEARNING_GUIDE.md).
 
-All six finite Kafka performance experiments verified their audit IDs and
-window totals. The median per-run p95 audit observation latency was 12.56 s
-for the 20 events/s, 5-second configuration and 14.82 s for the 100 events/s,
-10-second configuration. These include cold startup and finite source batching.
+## Transparency & license
 
-[Finite Kafka latency report](results/stream-smoke/report.html).
+Substantial portions of this repository were developed and reviewed with AI assistance. Before citing results in a proposal, reproduce the tests, inspect each transform, and be ready to explain the state, timer, coder, and watermark tradeoffs.
+
+Licensed under the [Apache License 2.0](LICENSE).
