@@ -5,11 +5,13 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Random;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
@@ -37,12 +39,15 @@ public final class StreamBenchmark {
         }
     }
 
+    private static final long DEFAULT_ANOMALY_CENTS = 4000L;
+
     public static void main(String[] args) throws Exception {
-        if (args.length < 6 || args.length > 7) {
+        if (args.length < 6 || args.length > 8) {
             throw new IllegalArgumentException(
-                    "StreamBenchmark input broker count rate windowSeconds seed [stream|stateful]");
+                    "StreamBenchmark input broker count rate windowSeconds seed [stream|stateful] [runner]");
         }
-        String mode = args.length == 7 ? args[6] : "stream";
+        String mode = args.length >= 7 ? args[6] : "stream";
+        String runner = args.length >= 8 ? args[7] : "DirectRunner";
         if (!mode.equals("stream") && !mode.equals("stateful")) {
             throw new IllegalArgumentException("mode must be stream or stateful");
         }
@@ -69,6 +74,7 @@ public final class StreamBenchmark {
         var pool = Executors.newFixedThreadPool(2);
         Map<String, Long> sent = new ConcurrentHashMap<>();
         Map<ZoneWindow, Totals> expected = new HashMap<>();
+        Set<String> expectedAnomalies = new HashSet<>();
         Random random = new Random(seed);
         try (AdminClient admin = AdminClient.create(config);
              KafkaProducer<String, String> producer = new KafkaProducer<>(config,
@@ -78,12 +84,18 @@ public final class StreamBenchmark {
             admin.createTopics(topics.stream().map(name -> new NewTopic(name, 1, (short) 1))
                     .toList()).all().get(30, TimeUnit.SECONDS);
             long pipelineStart = System.nanoTime();
-            var result = pool.submit(() -> Main.main(new String[]{"--runner=DirectRunner",
+            var result = pool.submit(() -> Main.main(new String[]{"--runner=" + runner,
                     "--mode=" + mode, "--broker=" + args[1], "--topic=" + topic,
                     "--fromBeginning=true", "--maxRecords=" + count, "--auditEvents=true",
-                    "--windowSeconds=" + window, "--latenessSeconds=30", "--earlyCount=" + (count + 1)}));
+                    "--windowSeconds=" + window, "--latenessSeconds=30",
+                    "--anomalyCents=" + DEFAULT_ANOMALY_CENTS, "--earlyCount=" + (count + 1)}));
             try {
-                consumer.subscribe(List.of(topic + "-audit", topic + "-metrics", topic + "-dead"));
+                List<String> subscribed = new ArrayList<>(List.of(
+                        topic + "-audit", topic + "-metrics", topic + "-dead"));
+                if (mode.equals("stateful")) {
+                    subscribed.add(topic + "-anomalies");
+                }
+                consumer.subscribe(subscribed);
                 var production = pool.submit(() -> {
                     long producerStart = System.nanoTime();
                     for (int i = 0; i < count; i++) {
@@ -95,6 +107,9 @@ public final class StreamBenchmark {
                         long now = System.currentTimeMillis();
                         Trip event = template.shift(now - template.pickup(), "event-" + i);
                         sent.put(event.id(), System.nanoTime());
+                        if (mode.equals("stateful") && event.cents() >= DEFAULT_ANOMALY_CENTS) {
+                            expectedAnomalies.add(event.id());
+                        }
                         producer.send(new ProducerRecord<>(topic, null, now, event.id(), event.encode())).get();
                         ZoneWindow key = new ZoneWindow(now / (window * 1000) * window * 1000, event.zone());
                         expected.compute(key, (ignored, current) -> (current == null
@@ -104,9 +119,12 @@ public final class StreamBenchmark {
                 });
                 Map<String, Double> latencies = new HashMap<>();
                 Map<ZoneWindow, PaneObservation> observed = new HashMap<>();
+                Set<String> observedAnomalies = new HashSet<>();
                 long deadline = System.nanoTime() + Duration.ofSeconds(150).toNanos();
+                int emptyPollsAfterDone = 0;
                 while (System.nanoTime() < deadline) {
-                    for (var item : consumer.poll(Duration.ofMillis(100))) {
+                    var polled = consumer.poll(Duration.ofMillis(100));
+                    for (var item : polled) {
                         if (item.topic().equals(topic + "-audit")) {
                             Trip trip = Trip.parse(item.value());
                             if (sent.containsKey(trip.id())) {
@@ -125,29 +143,43 @@ public final class StreamBenchmark {
                                     Double.parseDouble(fields[4]));
                             observed.merge(key, candidate,
                                     (prev, next) -> next.paneIndex() >= prev.paneIndex() ? next : prev);
+                        } else if (item.topic().equals(topic + "-anomalies")) {
+                            observedAnomalies.add(Trip.parse(item.value()).id());
                         } else {
                             throw new IllegalStateException("Unexpected dead letter: " + item.value());
                         }
                     }
-                    if (result.isDone() && production.isDone() && latencies.size() == count) {
+                    if (result.isDone() && production.isDone()) {
                         production.get();
                         result.get();
-                        if (observed.size() != expected.size()) {
-                            continue;
+                        boolean allSeen = latencies.size() == count
+                                && observed.size() == expected.size()
+                                && (!mode.equals("stateful") || observedAnomalies.equals(expectedAnomalies));
+                        if (allSeen && polled.isEmpty()) {
+                            emptyPollsAfterDone++;
+                            if (emptyPollsAfterDone >= 3) {
+                                break;
+                            }
+                        } else {
+                            emptyPollsAfterDone = 0;
                         }
-                        break;
-                    }
-                    if (result.isDone()) {
-                        result.get();
-                    }
-                    if (production.isDone()) {
-                        production.get();
+                    } else {
+                        if (result.isDone()) {
+                            result.get();
+                        }
+                        if (production.isDone()) {
+                            production.get();
+                        }
                     }
                 }
                 long producerMillis = production.get(10, TimeUnit.SECONDS);
                 result.get(10, TimeUnit.SECONDS);
                 if (latencies.size() != count || !observed.keySet().equals(expected.keySet())) {
                     throw new IllegalStateException("Missing audit records or windows");
+                }
+                if (mode.equals("stateful") && !observedAnomalies.equals(expectedAnomalies)) {
+                    throw new IllegalStateException("Anomaly mismatch: observed="
+                            + observedAnomalies.size() + " expected=" + expectedAnomalies.size());
                 }
                 for (var entry : expected.entrySet()) {
                     Totals value = entry.getValue();

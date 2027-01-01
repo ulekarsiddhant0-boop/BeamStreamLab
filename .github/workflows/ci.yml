@@ -11,14 +11,31 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - uses: gradle/actions/setup-gradle@v4
+      - name: Test Python benchmark harness & oracles
+        run: python -m unittest discover -s scripts -p "test_*.py" -v
       - run: ./gradlew check
       - run: ./gradlew run --args="--mode=batch --windowSeconds=60"
-      - name: Verify runner portability (Direct, Flink 1.20, Prism) on Linux
+      - name: Verify runner portability & output parity (Direct, Flink 1.20, Prism) on Linux
         run: |
-          ./gradlew -PallRunners run --args="--runner=DirectRunner --mode=batch --output=output/direct-batch"
-          ./gradlew -PallRunners run --args="--runner=FlinkRunner --mode=batch --output=output/flink-batch"
-          ./gradlew -PallRunners run --args="--runner=PrismRunner --mode=batch --output=output/prism-batch"
+          ./gradlew -PallRunners installDist
+          ./gradlew -PallRunners run --args="--runner=DirectRunner --mode=batch --windowSeconds=60 --output=output/direct-batch"
+          ./gradlew -PallRunners run --args="--runner=FlinkRunner --mode=batch --windowSeconds=60 --output=output/flink-batch"
+          ./gradlew -PallRunners run --args="--runner=PrismRunner --mode=batch --windowSeconds=60 --output=output/prism-batch"
+          python scripts/check_parity.py output/direct-batch output/flink-batch output/prism-batch
+      - name: Run 3-runner bounded benchmark (Direct, Flink 1.20, Prism)
+        run: |
+          python -m pip install psutil
+          python scripts/benchmark.py --runner DirectRunner FlinkRunner PrismRunner --size 100 --repetitions 3 --window-seconds 60 --output output/ci-benchmark
+      - name: Upload benchmark artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-benchmark-results
+          path: output/ci-benchmark/
       - run: docker compose up -d --wait
       - run: ./gradlew brokerTest
       - if: always()

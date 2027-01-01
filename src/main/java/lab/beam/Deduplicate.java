@@ -3,6 +3,8 @@ package lab.beam;
 import org.apache.beam.sdk.coders.BooleanCoder;
 import org.apache.beam.sdk.coders.KvCoder;
 import org.apache.beam.sdk.coders.StringUtf8Coder;
+import org.apache.beam.sdk.metrics.Counter;
+import org.apache.beam.sdk.metrics.Metrics;
 import org.apache.beam.sdk.state.StateSpec;
 import org.apache.beam.sdk.state.StateSpecs;
 import org.apache.beam.sdk.state.TimeDomain;
@@ -41,6 +43,9 @@ public final class Deduplicate extends PTransform<PCollection<Trip>, PCollection
     }
 
     static final class Remember extends DoFn<KV<String, Trip>, Trip> {
+        private final Counter uniqueTrips = Metrics.counter(Deduplicate.class, "unique_trips");
+        private final Counter duplicateTrips = Metrics.counter(Deduplicate.class, "duplicate_trips");
+        private final Counter expiredKeys = Metrics.counter(Deduplicate.class, "expired_keys");
         @StateId("seen")
         private final StateSpec<ValueState<Boolean>> seen = StateSpecs.value(BooleanCoder.of());
         @TimerId("expiry")
@@ -55,9 +60,11 @@ public final class Deduplicate extends PTransform<PCollection<Trip>, PCollection
         public void process(ProcessContext context, @StateId("seen") ValueState<Boolean> state,
                             @TimerId("expiry") Timer timer, BoundedWindow window) {
             if (Boolean.TRUE.equals(state.read())) {
+                duplicateTrips.inc();
                 return;
             }
             state.write(true);
+            uniqueTrips.inc();
             timer.set(org.joda.time.Instant.ofEpochMilli(
                     Math.min(window.maxTimestamp().getMillis(),
                             context.timestamp().plus(Duration.millis(retention)).getMillis())));
@@ -66,6 +73,7 @@ public final class Deduplicate extends PTransform<PCollection<Trip>, PCollection
 
         @OnTimer("expiry")
         public void expire(@StateId("seen") ValueState<Boolean> state) {
+            expiredKeys.inc();
             state.clear();
         }
     }
