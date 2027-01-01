@@ -23,9 +23,18 @@ runner before any performance or recovery claim.
 |---|---|---|---|
 | Bounded taxi analytics (Windows) | 9 verified smoke runs across two experiments | 3 verified runs | Blocked by Windows Application Control (4551) |
 | Bounded taxi analytics (Linux CI) | Passed | Passed | Passed |
-| Cross-runner sorted CSV parity (Linux CI) | Automated in `ci.yml` | Automated in `ci.yml` | Automated in `ci.yml` |
+| Cross-runner sorted CSV parity (Linux CI) | Automated in `ci.yml` (`ON_TIME`) | Automated in `ci.yml` (`UNKNOWN` pane timing in batch) | Automated in `ci.yml` |
 | `TestStream` late panes, parity & keyed timers | Tests passed | Not executed | Not executed |
 | Real Kafka finite stateful pipeline | Integration passed | Not executed | Not executed |
 | Finite Kafka audit latency | 6 verified runs | Not executed | Not executed |
+
+## Observed Runner Semantic Difference (`PaneInfo.Timing`)
+
+During Linux CI verification of bounded batch mode (`--mode=batch --windowSeconds=60`, default trigger), our parity harness discovered a genuine runner difference:
+
+- **`DirectRunner`:** emits `PaneInfo.Timing.ON_TIME` (`pane_index=0`)
+- **`FlinkRunner` (1.20 batch):** emits `PaneInfo.Timing.UNKNOWN` (`pane_index=0`) because Flink's bounded batch translator uses `PaneInfo.NO_FIRING` on the default trigger
+
+All aggregate columns (`window_start,zone,count,cents,avg_duration_ms`) and Beam `Metrics` counters (`METRIC_valid_trips=4`) match identically. `scripts/check_parity.py` verifies semantic aggregate parity by default while logging each runner's observed pane timing (`--strict-pane` enforces identical timing metadata).
 
 See [experiment results](EXPERIMENT_RESULTS.md) and [BENCHMARKS.md](../BENCHMARKS.md).

@@ -70,20 +70,27 @@ class BenchmarkScriptsTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Expected 14"):
             stream_benchmark.parse_stream_result("20,20,5,42,1000,15000,12000,12500,15000,3")
 
-    def test_check_parity_passes_and_fails(self):
+    def test_check_parity_semantic_and_strict(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            a = root / "direct"
-            b = root / "flink"
-            a.with_suffix(".csv").write_text("w1,10,1,100,100.000,ON_TIME,0\nw0,10,1,50,50.000,ON_TIME,0\n")
-            b.with_suffix(".csv").write_text("w0,10,1,50,50.000,ON_TIME,0\nw1,10,1,100,100.000,ON_TIME,0\n")
-            Path(f"{a}-dead").write_text("")
-            Path(f"{b}-dead").write_text("")
-            check_parity.check_parity([a, b])
-
-            b.with_suffix(".csv").write_text("w0,10,1,51,50.000,ON_TIME,0\n")
+            direct = root / "direct"
+            flink = root / "flink"
+            direct.with_suffix(".csv").write_text(
+                "w1,10,1,100,100.000,ON_TIME,0\nw0,10,1,50,50.000,ON_TIME,0\n"
+            )
+            flink.with_suffix(".csv").write_text(
+                "w0,10,1,50,50.000,UNKNOWN,0\nw1,10,1,100,100.000,UNKNOWN,0\n"
+            )
+            Path(f"{direct}-dead").write_text("")
+            Path(f"{flink}-dead").write_text("")
+            # Semantic parity passes across Flink batch UNKNOWN vs Direct ON_TIME.
+            check_parity.check_parity([direct, flink])
             with self.assertRaisesRegex(AssertionError, "Parity mismatch"):
-                check_parity.check_parity([a, b])
+                check_parity.check_parity([direct, flink], strict_pane=True)
+
+            flink.with_suffix(".csv").write_text("w0,10,1,51,50.000,UNKNOWN,0\n")
+            with self.assertRaisesRegex(AssertionError, "Parity mismatch"):
+                check_parity.check_parity([direct, flink])
 
 
 if __name__ == "__main__":
