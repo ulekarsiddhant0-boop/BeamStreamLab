@@ -1,5 +1,17 @@
 # Benchmarks — BeamStreamLab
 
+## Verified Linux CI 3-Runner Results
+
+Source: [GitHub Actions run `53094096949`](https://github.com/ulekarsiddhant0-boop/BeamStreamLab/actions/runs/53094096949) (`ubuntu-latest`, artifact `ci-benchmark-results`, 100 rows, 3 repeats, 60 s fixed event-time windows, Java 17, Beam `2.78.0`, 2 active CPUs / 768 MiB driver heap).
+
+| Runner | Verified | Pane Timing (batch) | Median Throughput (rec/s) | Run Time (ms) | Wall Time (ms) | Peak RSS (MiB) |
+|---|---:|---|---:|---:|---:|---:|
+| `DirectRunner` | 3/3 | `ON_TIME` | 69.93 | 1,430 | 3,460 | 265.8 |
+| `FlinkRunner` (1.20 embedded) | 3/3 | `UNKNOWN` | 26.79 | 3,733 | 6,628 | 413.3 |
+| `PrismRunner` (portable Fn API) | 3/3 | `ON_TIME` | 16.93 | 5,907 | 8,235 | 920.6 |
+
+Parity check output: `Parity verified (semantic) across 3 outputs (3 sorted rows each). Pane timings: direct-batch=ON_TIME; flink-batch=UNKNOWN; prism-batch=ON_TIME` (and `METRIC_valid_trips=4` on all 3 runners).
+
 ## Previously Verified Local Results (`results/`)
 
 ### Bounded Runner Comparison (`results/runner-comparison/summary.json`, 100 rows, 3 repeats, Windows)
